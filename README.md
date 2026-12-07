@@ -67,7 +67,7 @@ Make sure python, GTK 4, Libadwaita, and PyGObject bindings are installed on you
     mkdir -p ~/.local/share/applications/
     cp audio-output-controller.desktop ~/.local/share/applications/
     ```
-   Before copying, edit the `Exec=` line in `audio-output-controller.desktop` so the path uses your own username and points to `~/.local/bin/audio-output-controller.py`.
+   Before copying, edit the `Exec=` line in `audio-output-controller.desktop` to the absolute installed path, for example `Exec=/home/YOUR_USERNAME/.local/bin/audio-output-controller.py`. Replace `/home/YOUR_USERNAME` with your actual home directory; desktop entries do not expand `~` or `$HOME`.
 3. Update the desktop entries database to register the app:
     ```bash
     update-desktop-database ~/.local/share/applications
