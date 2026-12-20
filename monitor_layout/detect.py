@@ -13,6 +13,11 @@ physical size; if none do, the 96-DPI fallback is used and the whole result
 is flagged ``approximate``.  We never convert positions using each display's
 own pixel density - that would silently tear mixed-DPI layouts apart.
 
+Both tools report a panel's mode size in its own hardware pixels, unrotated
+and unscaled, and its position in compositor pixels.  The mode size is divided
+by the output's compositor scale so sizes and positions share units; rotation
+is left to :meth:`Monitor.rect`, which takes unrotated width and height.
+
 Parsers are pure functions over captured output; ``detect_monitors`` runs
 *read-only* query commands with a short timeout and degrades to a graceful
 "manual entry" result when neither tool exists or output cannot be parsed.
@@ -21,6 +26,7 @@ Parsers are pure functions over captured output; ``detect_monitors`` runs
 from __future__ import annotations
 
 import json
+import math
 import statistics
 import subprocess
 from dataclasses import dataclass, field
@@ -40,21 +46,25 @@ class RawMonitor:
     name: str
     x_px: float
     y_px: float
-    width_px: int  # arrangement-space width (post-rotation)
-    height_px: int
+    width_px: float  # unrotated panel width: mode width / compositor scale
+    height_px: float
     orientation: str
     physical_cm: Optional[tuple[float, float]] = None  # panel (w, h) unrotated
     resolution: str = ""
 
     def cm_per_px(self) -> Optional[float]:
         """Panel's own px→cm factor in arrangement space (if physical size
-        is known).  Rotated panels span their physical height horizontally."""
+        is known).  Pixel and physical sizes are both unrotated."""
         if self.physical_cm is None or self.width_px <= 0:
             return None
-        horizontal_cm = (
-            self.physical_cm[1] if self.orientation == "portrait" else self.physical_cm[0]
-        )
-        return horizontal_cm / self.width_px
+        return self.physical_cm[0] / self.width_px
+
+
+def _check_scale(value: object, where: str) -> float:
+    """Validate a compositor output scale (e.g. 1, 1.25, 2)."""
+    if isinstance(value, bool) or not isinstance(value, (int, float)) or not 0 < value < math.inf:
+        raise LayoutError(f"{where}: bad scale {value!r}")
+    return float(value)
 
 
 @dataclass
@@ -152,8 +162,10 @@ def parse_hyprctl_monitors(text: str) -> DetectionResult:
         if isinstance(transform, bool) or not isinstance(transform, int):
             raise LayoutError(f"hyprctl entry {name}: bad transform")
         portrait = transform in (1, 3, 5, 7)
-        mm_w = entry.get("widthMm")
-        mm_h = entry.get("heightMm")
+        scale = _check_scale(entry.get("scale", 1.0), f"hyprctl entry {name}")
+        # Hyprland 0.51+ reports the panel size in mm; older versions omit it.
+        mm_w = entry.get("physicalWidth")
+        mm_h = entry.get("physicalHeight")
         physical = None
         if (
             isinstance(mm_w, (int, float))
@@ -169,8 +181,8 @@ def parse_hyprctl_monitors(text: str) -> DetectionResult:
                 name=name,
                 x_px=float(x),
                 y_px=float(y),
-                width_px=int(px_w),
-                height_px=int(px_h),
+                width_px=px_w / scale,
+                height_px=px_h / scale,
                 orientation="portrait" if portrait else "landscape",
                 physical_cm=physical,
                 resolution=f"{int(px_w)}x{int(px_h)}",
@@ -194,8 +206,10 @@ def parse_wlr_randr(text: str) -> DetectionResult:
     """
     raw: list[RawMonitor] = []
 
-    def flush(current, mm, disabled):
+    def flush(current, mm, disabled, scale):
         if current is not None and not disabled and current.width_px > 0:
+            current.width_px /= scale
+            current.height_px /= scale
             if mm[0] > 0 and mm[1] > 0:
                 current.physical_cm = (mm[0] / 10.0, mm[1] / 10.0)
             raw.append(current)
@@ -203,10 +217,11 @@ def parse_wlr_randr(text: str) -> DetectionResult:
     current: Optional[RawMonitor] = None
     mm = (0, 0)
     disabled = False
+    scale = 1.0
     for line in text.splitlines():
         if line and not line.startswith((" ", "\t")):
-            flush(current, mm, disabled)
-            current, mm, disabled = None, (0, 0), False
+            flush(current, mm, disabled, scale)
+            current, mm, disabled, scale = None, (0, 0), False, 1.0
             first = line.split(" ", 1)[0].strip().strip('"')
             if first:
                 current = RawMonitor(first, 0.0, 0.0, 0, 0, "landscape")
@@ -243,7 +258,14 @@ def parse_wlr_randr(text: str) -> DetectionResult:
             t = inner.split(":", 1)[1].strip().lower()
             if t in ("90", "270", "flipped-90", "flipped-270"):
                 current.orientation = "portrait"
-    flush(current, mm, disabled)
+        elif inner.startswith("Scale:"):
+            value = inner.split(":", 1)[1].strip()
+            try:
+                scale = float(value)
+            except ValueError as exc:
+                raise LayoutError(f"wlr-randr: bad scale {value!r}") from exc
+            scale = _check_scale(scale, "wlr-randr")
+    flush(current, mm, disabled, scale)
     return _scale_result(raw, "wlr-randr")
 
 

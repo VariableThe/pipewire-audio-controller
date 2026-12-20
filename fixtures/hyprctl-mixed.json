@@ -11,23 +11,23 @@
     "scale": 1.0,
     "transform": 0,
     "focused": true,
-    "widthMm": 800,
-    "heightMm": 335
+    "physicalWidth": 800,
+    "physicalHeight": 335
   },
   {
     "id": 1,
     "name": "HDMI-A-2",
     "description": "ACME Portrait Side",
-    "width": 1080,
-    "height": 1920,
+    "width": 1920,
+    "height": 1080,
     "refreshRate": 60.0,
     "x": 3440,
     "y": 0,
     "scale": 1.0,
     "transform": 1,
     "focused": false,
-    "widthMm": 477,
-    "heightMm": 268
+    "physicalWidth": 477,
+    "physicalHeight": 268
   },
   {
     "id": 2,

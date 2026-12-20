@@ -19,8 +19,8 @@
     "focused": true,
     "dpmsStatus": true,
     "vrr": false,
-    "widthMm": 597,
-    "heightMm": 336,
+    "physicalWidth": 597,
+    "physicalHeight": 336,
     "availableModes": ["2560x1440@59.95Hz"]
   },
   {
@@ -43,8 +43,8 @@
     "focused": false,
     "dpmsStatus": true,
     "vrr": false,
-    "widthMm": 597,
-    "heightMm": 336,
+    "physicalWidth": 597,
+    "physicalHeight": 336,
     "availableModes": ["2560x1440@59.95Hz"]
   }
 ]
