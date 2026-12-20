@@ -4,6 +4,7 @@ if os.environ.get("PW_GUI_TESTS") != "1":
     pytest.skip("Run GUI tests with python3 scripts/run_gui_tests.py", allow_module_level=True)
 pytest.importorskip("gi")
 import gi
+import importlib.util
 import uuid
 
 gi.require_version("Gtk", "4.0")
@@ -283,3 +284,79 @@ def test_channel_order_editor_cancel_and_confirm(broadway_display):
     assert controller.mapping_for(mid).confirmed_speakers == 0
     window.destroy()
     app.quit()
+
+
+# -- legacy audio-output-controller.py ----------------------------------------
+
+LEGACY_STATUS = """\
+Audio
+ ├─ Devices:
+ │      40. Built-in Audio
+ │
+ ├─ Sinks:
+ │  *   51. ddHiFi USB Audio Analog Stereo  [vol: 0.30]
+ │      42. Left Monitor HDMI Output        [vol: 1.00]
+ │
+ ├─ Sources:
+ │
+ └─ Streams:
+"""
+
+
+@pytest.fixture
+def legacy_window(broadway_display, tmp_path, monkeypatch):  # noqa: ARG001
+    """The legacy controller window, talking to a fake wpctl that only records calls."""
+    bindir = tmp_path / "bin"
+    bindir.mkdir()
+    (bindir / "wpctl").write_text(
+        '#!/bin/sh\nprintf "%s\\n" "$*" >> "$WPCTL_TEST_CALLS"\ncase "$1" in\n'
+        '  status) cat "$WPCTL_TEST_DIR/status" ;;\n'
+        '  get-volume) cat "$WPCTL_TEST_DIR/volume-$2" ;;\n'
+        '  set-volume|set-mute|set-default) ;;\n'
+        '  *) exit 98 ;;\nesac\n'
+    )
+    (bindir / "wpctl").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{bindir}:{os.environ['PATH']}")
+    monkeypatch.setenv("WPCTL_TEST_CALLS", str(tmp_path / "calls"))
+    monkeypatch.setenv("WPCTL_TEST_DIR", str(tmp_path))
+    (tmp_path / "status").write_text(LEGACY_STATUS)
+
+    def set_volume(sink_id, text):
+        (tmp_path / f"volume-{sink_id}").write_text(f"Volume: {text}\n")
+
+    def calls():
+        path = tmp_path / "calls"
+        lines = path.read_text().splitlines() if path.exists() else []
+        path.write_text("")
+        return lines
+
+    set_volume(51, "0.30")
+    set_volume(42, "1.00")
+    spec = importlib.util.spec_from_file_location("audio_output_controller", ROOT / "audio-output-controller.py")
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    # The tests call periodic_refresh() themselves instead of waiting for the timer.
+    monkeypatch.setattr(module.GLib, "timeout_add_seconds", lambda *args: 0)
+    app = module.AudioControllerApp()
+    app.set_application_id("org.variablethe.AudioController.x" + uuid.uuid4().hex)
+    app.register(None)
+    window = module.AudioControllerWindow(app)
+    calls()
+    yield window, set_volume, calls
+    window.destroy()
+    app.quit()
+
+
+@pytest.mark.parametrize(("volume", "label"), [("0.29", "29%"), ("0.58", "58%"), ("1.05", "105%")])
+def test_legacy_refresh_does_not_write_volume_back(legacy_window, volume, label):
+    window, set_volume, calls = legacy_window
+    set_volume(51, volume)  # changed elsewhere, e.g. by a volume key
+    window.periodic_refresh()
+    assert calls() == ["status", "get-volume 51", "get-volume 42"]
+    assert window.device_widgets[51]["pct_lbl"].get_label() == label
+
+
+def test_legacy_slider_change_still_sets_volume(legacy_window):
+    window, _set_volume, calls = legacy_window
+    window.device_widgets[51]["slider"].set_value(40)
+    assert calls() == ["set-volume 51 40%"]
