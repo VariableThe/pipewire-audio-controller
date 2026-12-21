@@ -230,11 +230,11 @@ class AudioControllerWindow(Adw.ApplicationWindow):
             slider.set_draw_value(False)
             slider.set_hexpand(True)
             slider.add_css_class("vol-slider")
-            slider.connect("value-changed", self.on_slider_changed, sink["id"])
+            slider_handler = slider.connect("value-changed", self.on_slider_changed, sink["id"])
             vol_row.append(slider)
 
             # Percentage label
-            pct_lbl = Gtk.Label(label=f"{int(sink['volume']*100)}%")
+            pct_lbl = Gtk.Label(label=f"{round(sink['volume']*100)}%")
             pct_lbl.set_size_request(35, -1)
             vol_row.append(pct_lbl)
 
@@ -242,6 +242,7 @@ class AudioControllerWindow(Adw.ApplicationWindow):
             self.device_widgets[sink["id"]] = {
                 "card": card,
                 "slider": slider,
+                "slider_handler": slider_handler,
                 "pct_lbl": pct_lbl,
                 "mute_btn": mute_btn
             }
@@ -269,10 +270,12 @@ class AudioControllerWindow(Adw.ApplicationWindow):
             else:
                 widgets["card"].remove_css_class("active-row")
 
-            # Update slider and label if user is not actively dragging it
+            # Update slider and label if user is not actively dragging it.
+            # Block on_slider_changed so the polled value is not written back.
             if not widgets["slider"].has_focus():
-                widgets["slider"].set_value(sink["volume"] * 100)
-                widgets["pct_lbl"].set_label(f"{int(sink['volume']*100)}%")
+                with widgets["slider"].handler_block(widgets["slider_handler"]):
+                    widgets["slider"].set_value(sink["volume"] * 100)
+                widgets["pct_lbl"].set_label(f"{round(sink['volume']*100)}%")
 
             # Update mute icon
             mute_icon = "audio-volume-muted-symbolic" if sink["muted"] else "audio-volume-high-symbolic"
